@@ -233,15 +233,21 @@ function apiUrl(){
 }
 function run(fn, args, ok, fail){
   fail = fail || function(e){ alert(e.message || e); };
-  if(!KEY){ KEY = prompt('Enter the access key (ask the admin):') || ''; try { localStorage.setItem('dnhsKey', KEY); } catch(e){} }
-  fetch(apiUrl(), {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({fn:fn, args:args, key:KEY})})
+  if(!KEY){
+    KEY = prompt('Enter the access key (ask the admin):') || '';
+    if(!KEY){ fail({message:'Access key required.'}); return; }
+    try { localStorage.setItem('dnhsKey', KEY); } catch(e){}
+  }
+  var url = apiUrl();
+  if(!url){ fail({message:'Apps Script URL required.'}); return; }
+  fetch(url, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({fn:fn, args:args, key:KEY})})
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(j.ok) return ok(j.data);
       if(/scanner key/i.test(j.error)){ KEY = ''; try { localStorage.removeItem('dnhsKey'); } catch(e){} j.error = 'Wrong access key. Reload the page and enter it again.'; }
       fail({message:j.error});
     })
-    .catch(function(e){ fail({message:'Network error: ' + e.message}); });
+    .catch(function(e){ fail({message:'Network error: ' + e.message + '. Check the URL, that the Apps Script deployment is a NEW version with access set to Anyone.'}); });
 }
 
 function initials(n){ return n.split(/\s+/).map(function(w){ return w.charAt(0); }).join('').slice(0,2).toUpperCase(); }
@@ -254,8 +260,9 @@ window.onload = function(){
     d.teachers.forEach(function(t){ h += '<button class="tc' + (t.nick === last ? ' last' : '') + '" onclick="pick(\'' + esc(t.nick) + '\')"><i>' + esc(initials(t.name)) + '</i><span>' + esc(t.name) + '</span></button>'; });
     h += '<button class="tc admin' + (last === 'ADMIN' ? ' last' : '') + '" onclick="pick(\'ADMIN\')"><i>AD</i><span>Admin</span></button>';
     $('tGrid').innerHTML = h;
-  });
+  }, function(e){ $('loginMsg').innerHTML = esc(e.message || e) + '<br><br><button class="sec small" onclick="resetKey()">Reset key / URL and retry</button>'; });
 };
+function resetKey(){ try { localStorage.removeItem('dnhsKey'); localStorage.removeItem('dnhsUrl'); } catch(e){} location.reload(); }
 function tick(){ var e = $('hClock'); if(e) e.textContent = new Date().toLocaleString('en-PH', {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}); }
 
 function pick(nick){
