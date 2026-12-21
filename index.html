@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html>
 <head>
-<base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DNHS QR Attendance</title>
@@ -92,6 +91,15 @@
 </header>
 <div class="wrap">
 
+  <!-- SETUP (isang beses bawat device) -->
+  <div id="setupBox" class="card hide" style="max-width:420px;margin:30px auto">
+    <h3>Connect sa database</h3>
+    <label id="lblUrl">Apps Script Web app URL (/exec)</label><input type="text" id="inUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+    <label>ScannerKey (nasa Settings sheet)</label><input type="password" id="inKey" autocomplete="off" onkeydown="if(event.key==='Enter')saveSetup()">
+    <div style="margin-top:12px"><button onclick="saveSetup()">Save and connect</button></div>
+    <div id="setupMsg" class="msg"></div>
+  </div>
+
   <!-- LOGIN -->
   <div id="vLogin">
     <div class="hero"><div class="logo">D</div><h2 id="loginSchool">Dianawan National High School</h2><p>QR Attendance System</p><p class="sub">Tap your name to continue</p></div>
@@ -101,6 +109,7 @@
       <div class="row" style="margin-top:10px"><button onclick="login('ADMIN')">Login</button><button class="sec" onclick="$('pinBox').classList.add('hide')">Cancel</button></div>
     </div>
     <div id="loginMsg" class="msg" style="text-align:center"></div>
+    <div style="text-align:center;margin-top:18px"><button class="sec small" onclick="showSetup()">Change ScannerKey</button></div>
   </div>
 
   <!-- MAIN -->
@@ -109,6 +118,7 @@
       <button id="tabDash" class="on" onclick="showTab('dash')"><em>📊</em><span>Dashboard</span></button>
       <button id="tabScan" onclick="showTab('scan')"><em>📷</em><span>Scanner</span></button>
       <button id="tabReport" onclick="showTab('report')"><em>📋</em><span>Report</span></button>
+      <button id="tabWeekly" onclick="showTab('weekly')"><em>🗓️</em><span>Weekly</span></button>
       <button id="tabSF2" onclick="showTab('sf2')"><em>📑</em><span>SF2</span></button>
       <button id="tabQR" onclick="showTab('qr')"><em>🪪</em><span>Student QR</span></button>
     </div>
@@ -135,9 +145,6 @@
         <div id="suspBox"></div>
         <div class="row" style="margin-top:8px">
           <button id="btnCam" class="green" onclick="toggleCam()">Open Camera</button>
-          <button class="sec" onclick="$('photoIn').click()">Scan by Photo</button>
-          <input type="file" id="photoIn" accept="image/*" capture="environment" class="hide" onchange="scanPhoto(this)">
-          <div id="reader-tmp" class="hide"></div>
           <button class="sec" onclick="loadScanClasses(true)">Refresh</button>
         </div>
         <div id="reader"></div>
@@ -185,6 +192,26 @@
       </div>
     </div>
 
+    <!-- WEEKLY ATTENDANCE SHEET -->
+    <div id="pWeekly" class="hide">
+      <div class="card">
+        <h3>Weekly Attendance Sheet</h3>
+        <div class="row">
+          <div><label>Grade / Section</label><select id="wkSec"></select></div>
+          <div><label>Any date in the week</label><input type="date" id="wkDate" onchange="wkLabel()"></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="sec small" onclick="wkShift(-7)">&laquo; Previous week</button>
+          <button class="sec small" onclick="wkShift(0)">This week</button>
+          <button class="sec small" onclick="wkShift(7)">Next week &raquo;</button>
+        </div>
+        <div class="info" id="wkLbl"></div>
+        <div class="info">Downloads the weekly attendance sheet (Monday to Friday, per subject) as Excel, filled from the QR scans: E = present, T = tardy, EX = excused, I = absent. Works for any past week. Choose "All sections" to download one file per section.</div>
+        <button class="green" id="wkBtn" onclick="downloadWeekly()">Download Weekly (Excel)</button>
+        <div id="wkMsg" class="info"></div>
+      </div>
+    </div>
+
     <!-- SF2 -->
     <div id="pSF2" class="hide">
       <div class="card">
@@ -223,36 +250,53 @@ var counts = {Present:0, Late:0}, rosterTotal = 0;
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-var API_URL = 'https://script.google.com/macros/s/AKfycbx675AM8Yr9AT3UArGlDOh0zxEsbwvcII_q_fpajSoilvHIT6ArZp2y2J85kC2qhcHfcA/exec'; // the Apps Script Web app URL ending in /exec
-var KEY = ''; try { KEY = localStorage.getItem('dnhsKey') || ''; } catch(e){}
-function apiUrl(){
-  if(API_URL.indexOf('https://') === 0) return API_URL;
-  var u = ''; try { u = localStorage.getItem('dnhsUrl') || ''; } catch(e){}
-  if(!u){ u = prompt('Paste the Apps Script Web app URL (ends with /exec):') || ''; try { localStorage.setItem('dnhsUrl', u); } catch(e){} }
-  return u;
+/* ---------- Connection to Apps Script ---------- */
+// Web app URL ng Apps Script (nagtatapos sa /exec).
+var API_URL = 'https://script.google.com/macros/s/AKfycbx06TEUU4Ri__rGaryYMIFahfJZv4_SDicvS5q9usK5dJ-5kUMV5LgieTWLjLTr2LM/exec';
+// Ang ScannerKey ay HINDI nakasulat dito (public ang GitHub). Tina-type ito isang beses sa bawat device.
+function store(k, v){
+  try { if(v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch(e){}
+  return '';
 }
+var CONN = { url: API_URL || store('dnhsUrl'), key: store('dnhsKey') };
+
 function run(fn, args, ok, fail){
   fail = fail || function(e){ alert(e.message || e); };
-  if(!KEY){
-    KEY = prompt('Enter the access key (ask the admin):') || '';
-    if(!KEY){ fail({message:'Access key required.'}); return; }
-    try { localStorage.setItem('dnhsKey', KEY); } catch(e){}
-  }
-  var url = apiUrl();
-  if(!url){ fail({message:'Apps Script URL required.'}); return; }
-  fetch(url, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({fn:fn, args:args, key:KEY})})
-    .then(function(r){ return r.json(); })
-    .then(function(j){
-      if(j.ok) return ok(j.data);
-      if(/scanner key/i.test(j.error)){ KEY = ''; try { localStorage.removeItem('dnhsKey'); } catch(e){} j.error = 'Wrong access key. Reload the page and enter it again.'; }
-      fail({message:j.error});
-    })
-    .catch(function(e){ fail({message:'Network error: ' + e.message + '. Check the URL, that the Apps Script deployment is a NEW version with access set to Anyone.'}); });
+  // text/plain para walang CORS preflight (hindi ito sinasagot ng Apps Script)
+  fetch(CONN.url, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body: JSON.stringify({ key: CONN.key, fn: fn, args: args }) })
+    .then(function(r){ return r.text(); })
+    .then(function(t){
+      var o;
+      try { o = JSON.parse(t); } catch(e){ throw new Error('Maling sagot mula sa server. Tingnan ang /exec URL at dapat "Anyone" ang access ng deployment.'); }
+      if(!o.ok) throw new Error(o.error);
+      return o.data;
+    }, function(){ throw new Error('Hindi maka-connect. Tingnan ang internet, ang /exec URL, at dapat "Anyone" ang access.'); })
+    .then(ok, fail);
+}
+
+function showSetup(msg){
+  stopCam();
+  $('setupBox').classList.remove('hide'); $('vLogin').classList.add('hide'); $('vMain').classList.add('hide');
+  $('inUrl').value = CONN.url; $('inKey').value = CONN.key;
+  $('inUrl').classList.toggle('hide', !!API_URL); $('lblUrl').classList.toggle('hide', !!API_URL);
+  $('setupMsg').textContent = msg || '';
+}
+function saveSetup(){
+  var url = $('inUrl').value.trim(), key = $('inKey').value.trim();
+  if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)){ $('setupMsg').textContent = 'Ang URL ay dapat nagsisimula sa https://script.google.com/ at nagtatapos sa /exec'; return; }
+  if(!key){ $('setupMsg').textContent = 'Ilagay ang ScannerKey.'; return; }
+  CONN = { url:url, key:key }; store('dnhsUrl', url); store('dnhsKey', key);
+  $('setupMsg').textContent = 'Connecting...';
+  init();
 }
 
 function initials(n){ return n.split(/\s+/).map(function(w){ return w.charAt(0); }).join('').slice(0,2).toUpperCase(); }
 window.onload = function(){
   tick(); setInterval(tick, 30000);
+  if(CONN.url && CONN.key) init(); else showSetup();
+};
+function init(){
   run('apiInit', [], function(d){
     INFO = d; TODAY = d.now.date; $('hSchool').textContent = d.school; $('loginSchool').textContent = d.school;
     var last = ''; try { last = localStorage.getItem('dnhsUser') || ''; } catch(e){}
@@ -260,9 +304,9 @@ window.onload = function(){
     d.teachers.forEach(function(t){ h += '<button class="tc' + (t.nick === last ? ' last' : '') + '" onclick="pick(\'' + esc(t.nick) + '\')"><i>' + esc(initials(t.name)) + '</i><span>' + esc(t.name) + '</span></button>'; });
     h += '<button class="tc admin' + (last === 'ADMIN' ? ' last' : '') + '" onclick="pick(\'ADMIN\')"><i>AD</i><span>Admin</span></button>';
     $('tGrid').innerHTML = h;
-  }, function(e){ $('loginMsg').innerHTML = esc(e.message || e) + '<br><br><button class="sec small" onclick="resetKey()">Reset key / URL and retry</button>'; });
-};
-function resetKey(){ try { localStorage.removeItem('dnhsKey'); localStorage.removeItem('dnhsUrl'); } catch(e){} location.reload(); }
+    $('setupBox').classList.add('hide'); $('vLogin').classList.remove('hide');
+  }, function(e){ showSetup(e.message || String(e)); });
+}
 function tick(){ var e = $('hClock'); if(e) e.textContent = new Date().toLocaleString('en-PH', {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}); }
 
 function pick(nick){
@@ -287,13 +331,14 @@ function logout(){
   $('btnLogout').classList.add('hide'); $('hUser').textContent = 'Not logged in';
 }
 
-var TABS = {sf2:['pSF2','tabSF2'], dash:['pDash','tabDash'], scan:['pScan','tabScan'], report:['pReport','tabReport'], qr:['pQR','tabQR']};
+var TABS = {weekly:['pWeekly','tabWeekly'], sf2:['pSF2','tabSF2'], dash:['pDash','tabDash'], scan:['pScan','tabScan'], report:['pReport','tabReport'], qr:['pQR','tabQR']};
 function showTab(t){
   for(var k in TABS){ $(TABS[k][0]).classList.toggle('hide', k !== t); $(TABS[k][1]).classList.toggle('on', k === t); }
   if(t !== 'scan') stopCam();
   if(t === 'qr' && !$('qrGrid').children.length) loadQR();
   if(t === 'dash') loadDash();
   if(t === 'sf2' && !SF2OPT) loadSF2Opts();
+  if(t === 'weekly') wkInit();
 }
 
 /* ---------- SCANNER ---------- */
@@ -357,7 +402,7 @@ function startCam(){
   scanner.start({facingMode:'environment'}, {fps:10, qrbox:{width:230, height:230}}, onDecode, function(){})
     .then(function(){ camOn = true; $('btnCam').textContent = 'Close Camera'; $('camMsg').textContent = ''; })
     .catch(function(err){
-      $('camMsg').textContent = 'Cannot open the camera (' + err + '). Live camera is blocked here. Use the Scan by Photo button (opens your phone camera), or type the LRN / use a handheld scanner.';
+      $('camMsg').textContent = 'Cannot open the camera (' + err + '). Allow camera permission, open this page in Chrome or Safari, or use manual/handheld input.';
     });
 }
 function stopCam(){
@@ -404,6 +449,7 @@ function showResult(r){
   } else if(r.code === 'dup'){
     cls = 'r-dup'; html = '<b>' + esc(r.student) + '</b>Already scanned (' + r.status + ' ' + r.time + ')'; beep(false);
   } else { cls = 'r-err'; html = '<b>Not accepted</b>' + esc(r.msg); beep(false); }
+  if(r.sheetErr) html += '<small style="display:block;margin-top:6px">&#9888; ' + esc(r.sheetErr) + '</small>';
   $('result').innerHTML = '<div class="result ' + cls + '">' + html + '</div>';
 }
 
@@ -444,6 +490,9 @@ function loadSections(){
     list.forEach(function(s){ h += '<option value="'+s.grade+'|'+esc(s.section)+'">Grade '+s.grade+' - '+esc(s.section)+'</option>'; });
     $('qrSection').innerHTML = h;
     $('qrSection').selectedIndex = list.length ? 1 : 0;
+    WKSEC = list;
+    $('wkSec').innerHTML = '<option value="ALL">All sections</option>' + list.map(function(s, i){ return '<option value="' + i + '">Grade ' + s.grade + ' - ' + esc(s.section) + '</option>'; }).join('');
+    $('wkSec').selectedIndex = list.length ? 1 : 0;
   });
 }
 function loadQR(){
@@ -598,6 +647,34 @@ function liftSusp(){
   run('apiLiftSuspension', [AUTH, CUR.id, TODAY], function(){ loadScanClasses(true); });
 }
 
+/* ---------- WEEKLY SHEET DOWNLOAD ---------- */
+var WKSEC = [];
+function wkInit(){ if(!$('wkDate').value){ $('wkDate').value = TODAY; } wkLabel(); }
+function wkMonday(d){ var t = new Date(d + 'T00:00:00Z'); return shiftDate(d, -((t.getUTCDay() + 6) % 7)); }
+function wkLabel(){ var d = $('wkDate').value; $('wkLbl').textContent = d ? 'Week: ' + wkMonday(d) + ' to ' + shiftDate(wkMonday(d), 4) : ''; }
+function wkShift(n){ $('wkDate').value = n ? shiftDate($('wkDate').value || TODAY, n) : TODAY; wkLabel(); }
+function saveB64(name, b64){
+  var bin = atob(b64), arr = new Uint8Array(bin.length);
+  for(var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  var url = URL.createObjectURL(new Blob([arr], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+function downloadWeekly(){
+  var d = $('wkDate').value; if(!d){ alert('Please choose a date.'); return; }
+  var v = $('wkSec').value, list = v === 'ALL' ? WKSEC.slice() : [WKSEC[Number(v)]];
+  if(!list.length || !list[0]){ alert('No sections found.'); return; }
+  $('wkBtn').disabled = true;
+  (function next(i){
+    if(i >= list.length){ $('wkBtn').disabled = false; return; }
+    $('wkMsg').textContent = 'Generating ' + (i + 1) + ' of ' + list.length + ' (Grade ' + list[i].grade + ' - ' + list[i].section + '), please wait...';
+    run('apiWeekly', [AUTH, list[i].grade, list[i].section, d], function(r){
+      saveB64(r.name, r.b64);
+      $('wkMsg').textContent = 'Downloaded ' + r.name + ' | ' + r.marks + ' marks';
+      setTimeout(function(){ next(i + 1); }, 600);
+    }, function(e){ $('wkBtn').disabled = false; $('wkMsg').textContent = e.message || String(e); });
+  })(0);
+}
+
 /* ---------- SF2 ---------- */
 var SF2OPT = null;
 function loadSF2Opts(){
@@ -623,14 +700,6 @@ function downloadSF2(){
     var a = document.createElement('a'); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
     $('sfMsg').textContent = 'Downloaded ' + r.name + ' | ' + r.days + ' class days | ' + r.boys + ' boys, ' + r.girls + ' girls | rule: ' + r.rule;
   }, function(e){ $('sfBtn').disabled = false; $('sfMsg').textContent = e.message || String(e); });
-}
-
-function scanPhoto(inp){
-  var f = inp.files && inp.files[0]; if(!f) return;
-  if(!CUR){ alert('Please select a class first.'); inp.value = ''; return; }
-  var s = new Html5Qrcode('reader-tmp');
-  s.scanFile(f, false).then(function(text){ inp.value = ''; sendScan(text); })
-    .catch(function(){ inp.value = ''; showResult({ok:false, msg:'No QR code found in the photo. Move closer, keep it steady, and try again.'}); });
 }
 </script>
 </body>
