@@ -223,7 +223,7 @@ var counts = {Present:0, Late:0}, rosterTotal = 0;
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-var API_URL = 'PASTE_YOUR_EXEC_URL_HERE'; // the Apps Script Web app URL ending in /exec
+var API_URL = https://script.google.com/macros/s/AKfycbx675AM8Yr9AT3UArGlDOh0zxEsbwvcII_q_fpajSoilvHIT6ArZp2y2J85kC2qhcHfcA/exec; // the Apps Script Web app URL ending in /exec
 var KEY = ''; try { KEY = localStorage.getItem('dnhsKey') || ''; } catch(e){}
 function apiUrl(){
   if(API_URL.indexOf('https://') === 0) return API_URL;
